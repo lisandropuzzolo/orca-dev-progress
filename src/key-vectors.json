@@ -1,0 +1,40 @@
+{
+  "comment": "Row key vectors. Any tool that writes the owner overrides file must compute these same keys.",
+  "vectors": [
+    {
+      "cliente": "Acme Store",
+      "titulo": "Checkout redesign",
+      "key": "acme store|checkout redesign"
+    },
+    {
+      "cliente": "  ACMÉ   Store ",
+      "titulo": "Checkout\tRedesign",
+      "key": "acme store|checkout redesign"
+    },
+    {
+      "cliente": "Ñandú Compañía",
+      "titulo": "Migración de catálogo",
+      "key": "nandu compania|migracion de catalogo"
+    },
+    {
+      "cliente": "Über GmbH",
+      "titulo": "Ärger mit Öl",
+      "key": "uber gmbh|arger mit ol"
+    },
+    {
+      "cliente": "ＡＢＣ",
+      "titulo": "ﬁnal  ﬂow",
+      "key": "abc|final flow"
+    },
+    {
+      "cliente": "",
+      "titulo": "Sin cliente",
+      "key": "|sin cliente"
+    },
+    {
+      "cliente": "Café",
+      "titulo": "Versión 2.0 – «nueva»",
+      "key": "cafe|version 2.0 – «nueva»"
+    }
+  ]
+}

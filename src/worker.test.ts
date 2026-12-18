@@ -1,5 +1,5 @@
 // Runs activate(orca) from src/worker.ts on a mock host and a temporary HOME.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
@@ -112,6 +112,141 @@ test('reports a missing file', async () => {
   const worker = await mountWorker(main, { host })
   const b = await worker.request('progress.list')
   assert.deepEqual(b.rows, [])
-  assert.match(b.error ?? '', /progress\.json does not exist/)
+  assert.deepEqual(b.error, { kind: 'missing' })
+  assert.match(b.file, /progress\.json$/)
+  await worker.deactivate()
+})
+
+test('parses item numbers strictly', async () => {
+  const { parseItem } = await import('./data')
+  assert.equal(parseItem(620), 620)
+  assert.equal(parseItem('484'), 484)
+  for (const bad of [null, 0, -3, 1.5, '12a', "1'; ls", 12345678901]) assert.equal(parseItem(bad), null)
+})
+
+test('refuses files over 512 KB and shows at most 200 rows', async () => {
+  withFile('progress.json', { developments: [], padding: 'x'.repeat(600 * 1024) })
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false } } })
+  let worker = await mountWorker(main, { host })
+  const big = await worker.request('progress.list')
+  assert.equal(big.error?.kind, 'too-large')
+  assert.deepEqual(big.rows, [])
+  await worker.deactivate()
+  rmSync(home, { recursive: true, force: true })
+
+  withFile('progress.json', { developments: Array.from({ length: 250 }, (_, i) => ({ title: `T${i}`, progress: i % 100 })) })
+  worker = await mountWorker(main, { host })
+  const many = await worker.request('progress.list')
+  assert.equal(many.rows.length, 200)
+  assert.equal(many.omitted, 50)
+  assert.equal(many.error, null)
+  await worker.deactivate()
+})
+
+const settle = (ms = 450): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+test('the status bar counts rows that need the user, in Orca\'s language, and hides at zero', async () => {
+  withFile('progress.json', {
+    developments: [
+      ...Array.from({ length: 6 }, (_, i) => ({ title: `Decide ${i}`, status: 'needs-decision' })),
+      { title: 'Busy', status: 'working' }
+    ]
+  })
+  const host = mockHost({ storage: { locale: 'es-AR' }, results: { 'workspace.list': { workspaces: [], truncated: false }, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  await settle()
+  const [first] = host.callsOf('statusBar.update') as Record<string, unknown>[]
+  assert.equal(first.id, 'needs-you')
+  assert.equal(first.text, '6 te necesitan')
+  assert.equal(first.icon, 'bell')
+  assert.equal(first.tone, 'warning')
+  assert.equal(first.visible, true)
+  assert.equal(first.tooltip, '• Decide 0\n• Decide 1\n• Decide 2\n• Decide 3\n• Decide 4\ny 1 más')
+
+  writeFileSync(join(home, '.orca', 'progress.json'), JSON.stringify({ developments: [{ title: 'Busy', status: 'working' }] }))
+  await worker.emit('workspace.created', { workspaceId: 'w', kind: 'worktree', path: '/w', branch: 'b' })
+  await settle()
+  const calls = host.callsOf('statusBar.update') as Record<string, unknown>[]
+  assert.deepEqual(calls[calls.length - 1], { id: 'needs-you', visible: false })
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('the owner priority wins over the file and is saved atomically in progreso.prioridad.json', async () => {
+  withFile('progress.json', {
+    developments: [
+      { client: 'Acmé Store', title: 'Checkout', priority: 'low' },
+      { client: 'Globex', title: 'API', prioridad: 'alta' },
+      { client: 'Initech', title: 'Report' }
+    ]
+  })
+  writeFileSync(join(home, '.orca', 'progreso.prioridad.json'), JSON.stringify({ prioridades: { 'globex|api': 'baja' }, otro: 1 }))
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false }, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  let b = await worker.request('progress.list')
+  assert.deepEqual(
+    b.rows.map((r) => [r.key, r.priority, r.priorityOverride, r.filePriority]),
+    [
+      ['acme store|checkout', 'low', null, 'low'],
+      ['globex|api', 'low', 'low', 'high'],
+      ['initech|report', 'medium', null, null]
+    ]
+  )
+  assert.deepEqual(await worker.request('progress.setPriority', { key: 'acme store|checkout', priority: 'high' }), { ok: true })
+  assert.deepEqual(await worker.request('progress.setPriority', { key: 'globex|api', priority: null }), { ok: true })
+  const saved = JSON.parse(readFileSync(join(home, '.orca', 'progreso.prioridad.json'), 'utf8'))
+  assert.deepEqual(saved, { prioridades: { 'acme store|checkout': 'alta' }, otro: 1 })
+  assert.deepEqual(readdirSync(join(home, '.orca')).filter((n) => n.endsWith('.tmp')), [])
+  b = await worker.request('progress.list')
+  assert.deepEqual(b.rows.map((r) => r.priority), ['high', 'high', 'medium'])
+  await assert.rejects(worker.request('progress.setPriority', { key: 'no-pipe', priority: 'high' }))
+  await assert.rejects(worker.request('progress.setPriority', { key: 'a|b', priority: 'urgent' as never }))
+  await worker.request('progress.setPriority', { key: 'globex|api', priority: 'lowest' })
+  await worker.request('progress.setPriority', { key: 'initech|report', priority: 'highest' })
+  const five = JSON.parse(readFileSync(join(home, '.orca', 'progreso.prioridad.json'), 'utf8'))
+  assert.deepEqual(five.prioridades, { 'acme store|checkout': 'alta', 'globex|api': 'minima', 'initech|report': 'maxima' })
+  b = await worker.request('progress.list')
+  assert.deepEqual(b.rows.map((r) => r.priority), ['high', 'lowest', 'highest'])
+  await worker.deactivate()
+})
+
+test('a broken overrides file is ignored', async () => {
+  withFile('progress.json', { developments: [{ title: 'A', priority: 'high' }] })
+  writeFileSync(join(home, '.orca', 'progreso.prioridad.json'), '{ not json')
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false }, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  assert.equal((await worker.request('progress.list')).rows[0].priority, 'high')
+  await worker.deactivate()
+})
+
+test('the owner title is saved next to the priorities, never in the data file', async () => {
+  withFile('progress.json', { developments: [{ client: 'Acme', title: 'Checkout', status: 'working' }] })
+  const dataBefore = readFileSync(join(home, '.orca', 'progress.json'), 'utf8')
+  writeFileSync(join(home, '.orca', 'progreso.prioridad.json'), JSON.stringify({ prioridades: { 'acme|checkout': 'alta' }, otro: 1 }))
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false }, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  const file = (): unknown => JSON.parse(readFileSync(join(home, '.orca', 'progreso.prioridad.json'), 'utf8'))
+
+  await worker.request('progress.setTitle', { key: 'acme|checkout', title: '  Pago   nuevo ' + 'x'.repeat(200) })
+  const saved = file() as { titulos: Record<string, string> }
+  assert.equal(saved.titulos['acme|checkout'].length, 100)
+  assert.equal(saved.titulos['acme|checkout'].startsWith('Pago nuevo x'), true)
+  assert.deepEqual((file() as { prioridades: unknown }).prioridades, { 'acme|checkout': 'alta' })
+
+  await worker.request('progress.setTitle', { key: 'acme|checkout', title: 'Pago nuevo' })
+  let [r] = (await worker.request('progress.list')).rows
+  assert.deepEqual([r.key, r.title, r.originalTitle], ['acme|checkout', 'Pago nuevo', 'Checkout'])
+
+  // The file's own title, or empty, removes the override.
+  await worker.request('progress.setTitle', { key: 'acme|checkout', title: 'Checkout' })
+  assert.deepEqual(file(), { prioridades: { 'acme|checkout': 'alta' }, otro: 1, titulos: {} })
+  await worker.request('progress.setTitle', { key: 'acme|checkout', title: 'Otro' })
+  await worker.request('progress.setTitle', { key: 'acme|checkout', title: null })
+  ;[r] = (await worker.request('progress.list')).rows
+  assert.deepEqual([r.title, r.originalTitle], ['Checkout', null])
+
+  assert.equal(readFileSync(join(home, '.orca', 'progress.json'), 'utf8'), dataBefore)
+  assert.deepEqual(readdirSync(join(home, '.orca')).filter((n) => n.endsWith('.tmp')), [])
+  await assert.rejects(worker.request('progress.setTitle', { key: 'nokey', title: 'x' }))
   await worker.deactivate()
 })

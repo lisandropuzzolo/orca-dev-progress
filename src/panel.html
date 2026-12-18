@@ -1,0 +1,203 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      /* Status colors are the only fixed ones. Orca puts `light` or `dark` on <html>. */
+      html.dark {
+        --agent-question: #f97316; /* orange 500, as Orca */
+        --agent-question-text: #fdba74; /* orange 300 */
+        --st-done: #22c55e;
+        --st-done-text: #4ade80;
+        --st-working: #3b82f6;
+        --st-working-text: #60a5fa;
+      }
+      html.light {
+        --agent-question: #ea580c; /* orange 600, as Orca */
+        --agent-question-text: #c2410c; /* orange 700 */
+        --st-done: #16a34a;
+        --st-done-text: #15803d;
+        --st-working: #2563eb;
+        --st-working-text: #1d4ed8;
+      }
+      body {
+        margin: 0;
+        padding: 12px;
+        font: 13px/1.4 var(--orca-font-sans, system-ui), sans-serif;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+      }
+      h1 { font-size: 15px; margin: 0; }
+      h2 { font-size: 12px; font-weight: 600; margin: 12px 0 4px; color: var(--orca-muted-foreground); }
+      ul { list-style: none; margin: 0; padding: 0; }
+      .muted { color: var(--orca-muted-foreground); }
+      button {
+        font: inherit;
+        color: inherit;
+        background: none;
+        border: 1px solid transparent;
+        border-radius: var(--orca-radius);
+        padding: 2px 6px;
+        cursor: pointer;
+      }
+      button:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+      :focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+      #top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .tools { display: flex; gap: 2px; }
+      .icon-button { min-width: 24px; }
+      .text-button { border-color: var(--orca-border); font-size: 12px; }
+      #filter {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 10px 0 4px;
+        padding: 5px 8px;
+        font: inherit;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+        border: 1px solid var(--orca-input);
+        border-radius: var(--orca-radius);
+      }
+      .menu, .hidden-list, .callout, .empty {
+        margin: 8px 0;
+        padding: 8px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+        color: var(--orca-card-foreground);
+      }
+      .menu legend { font-weight: 600; padding: 0 4px; }
+      .option { display: block; padding: 2px 0; cursor: pointer; }
+      .hidden-list li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+      .hidden-title { flex: 1; }
+      .callout p, .empty p { margin: 4px 0 0; word-break: break-all; }
+      .row { padding: 8px 0; border-bottom: 1px solid var(--orca-border); }
+      .row-head { display: flex; align-items: baseline; gap: 8px; }
+      .row-title { flex: 1; text-align: left; font-weight: 600; padding: 0; }
+      span.row-title { padding: 0; }
+      .title-mark { color: var(--orca-muted-foreground); cursor: help; }
+      .edit-title { color: var(--orca-muted-foreground); font-size: 12px; padding: 0 4px; min-width: 0; }
+      .title-input {
+        flex: 1;
+        min-width: 0;
+        font: inherit;
+        font-weight: 600;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+        border: 1px solid var(--orca-ring);
+        border-radius: var(--orca-radius);
+        padding: 1px 4px;
+      }
+      .client { display: block; font-size: 12px; }
+      .pct { font-weight: 600; color: var(--orca-muted-foreground); }
+      .p-done { color: var(--st-done-text); }
+      .p-working { color: var(--st-working-text); }
+      .p-needs-decision { color: var(--agent-question-text); }
+      .row-meta { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; }
+      .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--orca-muted-foreground); }
+      .status { display: inline-flex; align-items: center; color: var(--orca-muted-foreground); }
+      .s-done { color: var(--st-done-text); }
+      .s-done .dot { background: var(--st-done); }
+      .s-working { color: var(--st-working-text); }
+      .s-working .dot { background: var(--st-working); }
+      .needs-you { display: inline-flex; align-items: center; color: var(--agent-question-text); padding: 0; }
+      .needs-you .dot { background: var(--agent-question); }
+      .live { font-size: 11px; color: var(--orca-muted-foreground); }
+      .hide-button {
+        margin-left: auto;
+        font-size: 12px;
+        border-color: var(--orca-border);
+        color: var(--orca-foreground);
+      }
+      .omitted { font-size: 12px; margin-top: 8px; }
+      .prio { display: inline-flex; align-items: center; font-size: 12px; }
+      .prio-mark {
+        display: inline-block;
+        min-width: 2.2em;
+        margin-right: 2px;
+        font-size: 10px;
+        letter-spacing: -1px;
+        text-align: center;
+        color: var(--orca-muted-foreground);
+      }
+      .pr-highest .prio-mark,
+      .pr-high .prio-mark { color: var(--orca-destructive); font-weight: 700; }
+      .pr-lowest .prio-mark { opacity: 0.75; }
+      .prio-select {
+        font: inherit;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+        border: 1px solid var(--orca-input);
+        border-radius: var(--orca-radius);
+        padding: 0 2px;
+      }
+      .pr-highest .prio-select,
+      .pr-high .prio-select { font-weight: 600; }
+      .detail-line { display: flex; align-items: baseline; gap: 6px; }
+      .detail-line .detail-toggle { flex: 1; width: auto; }
+      .age { font-size: 11px; color: var(--orca-muted-foreground); white-space: nowrap; }
+      .age.stale { color: var(--agent-question-text); opacity: 0.85; }
+      .chip-row { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 6px; }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        font-size: 12px;
+        border-color: var(--orca-border);
+        border-radius: 999px;
+        padding: 1px 8px;
+        color: var(--orca-muted-foreground);
+      }
+      .chip[aria-pressed='true'] { border-color: currentColor; background: var(--orca-accent); font-weight: 600; }
+      .c-working { color: var(--st-working-text); }
+      .c-working .dot { background: var(--st-working); }
+      .c-needs-decision { color: var(--agent-question-text); }
+      .c-needs-decision .dot { background: var(--agent-question); }
+      .c-done { color: var(--st-done-text); }
+      .c-done .dot { background: var(--st-done); }
+      .bar {
+        display: block;
+        width: 100%;
+        height: 6px;
+        border: 0;
+        border-radius: 3px;
+        overflow: hidden;
+        appearance: none;
+        background: var(--orca-muted);
+      }
+      .bar::-webkit-progress-bar { background: var(--orca-muted); border-radius: 3px; }
+      .bar::-webkit-progress-value { background: var(--orca-muted-foreground); border-radius: 3px; }
+      .b-done::-webkit-progress-value { background: var(--st-done); }
+      .b-working::-webkit-progress-value { background: var(--st-working); }
+      .b-needs-decision::-webkit-progress-value { background: var(--agent-question); }
+      .detail { margin: 4px 0 0; font-size: 12px; color: var(--orca-muted-foreground); }
+      .detail-toggle {
+        display: flex;
+        width: 100%;
+        align-items: baseline;
+        gap: 6px;
+        padding: 2px 4px;
+        margin-left: -4px;
+        text-align: left;
+      }
+      .detail-text { flex: 1; }
+      .arrow { font-size: 11px; }
+      .links { margin: 4px 0 0 8px; padding-left: 8px; border-left: 2px solid var(--orca-border); }
+      .link {
+        display: block;
+        width: 100%;
+        text-align: left;
+        padding: 2px 4px;
+        font-size: 12px;
+        color: var(--orca-primary);
+        text-decoration: underline;
+        overflow-wrap: anywhere;
+      }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <input id="filter" type="search" autocomplete="off" hidden />
+    <div id="chips" hidden></div>
+    <main id="body"></main>
+    <script type="module" src="./panel-main.ts"></script>
+  </body>
+</html>

@@ -1,33 +1,65 @@
 # Development progress
 
 An [Orca](https://github.com/stablyai/orca) plugin: a sidebar panel with the progress of each
-development, grouped by client. Each row shows a status icon, the title, a percentage, a progress
-bar and a detail line. Pressing a row opens the development's workspace.
+development, grouped by client. Each row shows its status, title, percentage, a progress bar and a
+detail line. Pressing a title opens the development's workspace.
 
-## Panel controls
+The panel reads a JSON file that a person, a script or an agent keeps up to date. It never writes
+that file.
 
-- **Filter**: the field above the list filters by client, title and detail, case-insensitive.
-  When no row is left, the panel says so.
-- **Sort** (filter icon, next to refresh): by client, by urgency (`needs-decision`, `working`,
-  `waiting`, `done`), by progress high to low, or low to high. The choice is kept across restarts.
-  Orca has no menu component, so the icon opens a list of options.
-- **Hide**: `done` rows have a "Hide" button. Hidden rows are kept in the panel (client + title)
-  and the data file does not change. "Hidden (n)" lists them so you can show them again. A hidden
-  row that is no longer `done` shows again by itself.
-- **Colors**: `Progress` takes no color. The status colors the `Badge` and the percentage with the
-  theme tones: `done` success, `working` accent, `needs-decision` warning, `waiting` neutral.
+## Install
+
+- In Orca, open **Settings → Plugins**, search for **Development progress** in the community
+  catalog and install it.
+- Or from a terminal: `orca plugin install lisandropuzzolo.dev-progress`.
+
+Orca asks for your approval before the plugin runs. It is a `trusted-worker` plugin (its worker is
+a Node process on your machine) and asks for:
+
+| Capability        | What it is used for                                                         |
+| ----------------- | --------------------------------------------------------------------------- |
+| `workspace:read`  | List your workspaces and their agent status, to show live status per row.  |
+| `agent:read`      | Hear agent status changes, to keep that live status current.               |
+| `workspace:write` | Open a development's workspace when you press its title. Nothing else.     |
+| `storage:own`     | Keep your preferences: sort order, status filter, hidden rows, language.  |
+
+No network access and no npm dependencies. Links open in your browser only when you press them,
+and Orca asks you to confirm each new host the first time.
+
+## Panel
+
+- **Filter**: the field above the list filters by client, title (yours or the file's) and detail,
+  case-insensitive.
+- **Status chips**: one per status, with counters; several can be on at once, combined with the
+  text filter. "Clear" turns them off.
+- **Sort** (⇅): by client, by urgency (`needs-decision`, `working`, `waiting`, `done`), by priority
+  (highest first, ties by urgency), or by progress, high to low or low to high.
+- **Priority**: each row has a mark and a select with Jira's five levels (Highest ▲▲, High ▲,
+  Medium =, Low ▼, Lowest ▼▼) or "auto", which follows the file. See [Priority](#priority).
+- **Rename**: double-click a title, press F2 on it or press the pencil (✎) to edit it in place.
+  Enter or leaving the field saves, Escape cancels. Up to 100 characters; empty or the file's title
+  goes back to the file's title. A renamed row shows a `*` whose tooltip has the original title.
+- **Links**: when a development has links, its detail line gets an arrow (▸). Pressing it opens the
+  list (▾); pressing a link opens it in the browser.
+- **Age**: each row shows how long ago it changed ("3 d ago"). Rows that are not `done` and have not
+  changed for more than 7 days are marked "stale".
+- **Hide**: `done` rows have a "✓ Hide" button. "Hidden (n)" lists them so you can show them
+  again. A hidden row that is no longer `done` shows again by itself.
+- **Needs you**: `needs-decision` rows show an orange dot and "Needs you", in Orca's own orange
+  (light and dark theme). A related item number, if any, shows as text.
+- **Status bar**: a bell shows "N need you" while some development needs a decision, with up to 5
+  titles in its tooltip, and hides when there are none.
+- **Live status**: when a development's workspace has an active agent, its status overrides the
+  file: an agent that is blocked, waiting or asking for permission shows as `needs-decision`; a
+  working agent shows as `working`. The row says "live".
+- **Language**: English, or Spanish when Orca's UI language is `es` or `es-*`. All texts are in
+  `src/i18n.ts`.
 
 ## Data file
 
-A person, script or agent writes a shared JSON file. The worker reads, in this order:
-
-1. `~/.orca/progress.json` (canonical)
-2. `~/.orca/progreso.json`, only when the first one does not exist
-
-The worker runs as a Node process with the user's access, so it reads the file directly with
-`node:fs`. It watches `~/.orca/` and refreshes the panel when the file changes.
-
-### Format
+The worker reads `~/.orca/progress.json`. When that file does not exist, it reads
+`~/.orca/progreso.json` (the Spanish name). It watches `~/.orca/` and refreshes the panel when the
+file changes, and every 30 seconds as a backup.
 
 ```json
 {
@@ -38,70 +70,119 @@ The worker runs as a Node process with the user's access, so it reads the file d
       "status": "working",
       "progress": 65,
       "detail": "Syncs stock with the inventory service",
-      "workspace": "acme-checkout"
+      "workspace": "acme-checkout",
+      "priority": "high",
+      "updated": "2026-12-18T10:30:00Z",
+      "item": 123,
+      "links": [
+        { "title": "ABC-123 Ticket", "url": "https://tracker.example.com/browse/ABC-123" },
+        { "title": "Design doc", "url": "https://docs.example.com/checkout" }
+      ]
     }
   ]
 }
 ```
 
-- `client`: client name. Groups the rows, in file order.
-- `title`: required. A row without a title is dropped.
-- `status`: `working`, `needs-decision`, `waiting` or `done`. Any other value reads as `waiting`.
-- `progress`: number from 0 to 100. It is rounded and clamped to that range.
-- `detail`: short text. Optional.
-- `workspace`: the development's Orca workspace. Takes an id, name, branch, path or folder name.
-  Optional; without it the row has no live status and opens nothing.
+| Field       | Meaning                                                                                  |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `client`    | Client name. Groups the rows, in file order.                                             |
+| `title`     | Required. A row without a title is dropped.                                              |
+| `status`    | `working`, `needs-decision`, `waiting` or `done`. Any other value reads as `waiting`.    |
+| `progress`  | 0 to 100. Rounded and clamped to that range.                                             |
+| `detail`    | Short text. Optional.                                                                    |
+| `workspace` | The development's Orca workspace: id, name, branch, path or folder name. Optional.      |
+| `priority`  | `highest`, `high`, `medium`, `low` or `lowest`. Optional; missing or unknown is medium.  |
+| `updated`   | ISO 8601 date of the last change. Optional; drives the age.                              |
+| `item`      | A related item number (for example a ticket), shown as text. Optional.                  |
+| `links`     | List of `{ "title", "url" }`. Only `http:` and `https:` URLs; at most 20; titles cut to 120 characters. |
+
+Limits: the worker does not read files over 512 KB (the panel says so), and shows at most 200 rows.
+All text from the file is shown as text, never as HTML.
 
 ### Spanish aliases
 
-The older Spanish schema still works, in either file:
+The Spanish schema works too, in either file name:
 
-| English          | Spanish (alias)      |
-| ---------------- | -------------------- |
-| `developments`   | `desarrollos`        |
-| `client`         | `cliente`            |
-| `title`          | `titulo`             |
-| `status`         | `estado`             |
-| `progress`       | `progreso`           |
-| `detail`         | `detalle`            |
-| `working`        | `trabajando`         |
-| `needs-decision` | `necesita-decision`  |
-| `waiting`        | `espera`             |
-| `done`           | `listo`              |
+| English          | Spanish            | English values                                   | Spanish values                                  |
+| ---------------- | ------------------ | ------------------------------------------------ | ----------------------------------------------- |
+| `developments`   | `desarrollos`      |                                                  |                                                 |
+| `client`         | `cliente`          |                                                  |                                                 |
+| `title`          | `titulo`           |                                                  |                                                 |
+| `status`         | `estado`           | `working`, `needs-decision`, `waiting`, `done`   | `trabajando`, `necesita-decision`, `espera`, `listo` |
+| `progress`       | `progreso`         |                                                  |                                                 |
+| `detail`         | `detalle`          |                                                  |                                                 |
+| `priority`       | `prioridad`        | `highest`, `high`, `medium`, `low`, `lowest`     | `maxima`, `alta`, `media`, `baja`, `minima`     |
+| `updated`        | `actualizado`      |                                                  |                                                 |
+| `links`          | `enlaces`          | `{ "title", "url" }`                             | `{ "titulo", "url" }`                           |
 
-### Live status
+Priority values ignore case and accents (`Máxima` works).
 
-When the development's workspace has an active agent, that status overrides the file:
+## Priority
 
-- agent `blocked`, `waiting` or asking for permission → `needs-decision`
-- agent `working` → `working`
+Five levels, like Jira's defaults, highest first: highest, high, medium (default), low, lowest.
 
-It comes from `workspace.list` (with `includeStatus`) and the `agent.status.changed` event. The row
-shows "live" next to the status when it comes from Orca.
+- The writer of the data file sets `priority` in each row.
+- You set it in the panel. Your choice wins over the file's: effective priority = yours, else the
+  file's, else medium. "auto" removes your choice.
 
-### Writing the file
+## Owner overrides file
 
-1. Write the whole file to `~/.orca/progress.json` with the shape above.
-2. Use `status` = `working` | `needs-decision` | `waiting` | `done`, `progress` as an integer from
-   0 to 100, and the Orca workspace name or branch in `workspace`.
-3. Write to a `.tmp` file first and then `mv` it into place: the panel refreshes by itself.
+What you set in the panel (priority and title) is saved in the **owner overrides file**,
+`~/.orca/progreso.prioridad.json`, next to the data file. The panel never writes the data file.
+The worker writes the overrides file atomically (a temporary file, then rename) and keeps any other
+keys in it. A missing or broken file is ignored.
 
-## Access
+```json
+{
+  "prioridades": { "acme store|checkout redesign": "alta" },
+  "titulos": { "acme store|checkout redesign": "New payment flow" }
+}
+```
 
-The plugin is `trusted-worker` and asks for:
+- Values in `prioridades` use the Spanish names (`maxima`, `alta`, `media`, `baja`, `minima`);
+  the English ones are accepted too.
+- Titles are cut to 100 characters.
+- The key is `client|title` from the data file, normalized: lowercase, accents removed, single
+  spaces. Your title never changes the key. `src/key-vectors.json` has examples; any tool that
+  writes this file must compute the same keys.
 
-- `workspace:read`: list workspaces and their agent status.
-- `agent:read`: hear agent status changes.
-- `workspace:write`: only to call `workspace.open` when you press a row.
+## Tell your bot
 
-No network access and no npm dependencies.
+Paste this into the instructions of the agent or script that keeps the file up to date:
+
+```text
+You keep a progress file for the "Development progress" panel in Orca.
+
+File: ~/.orca/progress.json (UTF-8 JSON). Shape:
+{"developments":[{"client":"Acme Store","title":"Checkout redesign","status":"working",
+ "progress":65,"detail":"Waiting for QA","workspace":"acme-checkout","priority":"high",
+ "updated":"2026-12-18T10:30:00Z","links":[{"title":"ABC-123 Ticket",
+ "url":"https://tracker.example.com/browse/ABC-123"}]}]}
+
+Rules:
+- status: working | needs-decision | waiting | done. Use needs-decision only when a person must
+  decide something.
+- progress: integer 0-100. priority: highest | high | medium | low | lowest (default medium).
+- Set "updated" to the current ISO 8601 time on every row you change.
+- Keep it short: detail up to 120 characters, at most 5 links per row (http/https only),
+  titles up to 100 characters.
+- Keep the file small: remove "done" rows older than 2 days, and keep about 60 rows at most.
+- Change only the rows that changed. Never rewrite rows you did not touch.
+- Write atomically: write the whole JSON to a temporary file in ~/.orca/, then rename it over
+  ~/.orca/progress.json. Never write the file in place.
+- Do not edit ~/.orca/progreso.prioridad.json: it holds the owner's priorities and titles.
+  Read it to respect them: its "prioridades" map ("client|title" normalized -> maxima | alta |
+  media | baja | minima) wins over your "priority". Keep using the file's own title in "title".
+- What to work on next: rows in working or waiting, highest effective priority first, working
+  before waiting, then the oldest "updated" first. Never pick done rows.
+```
 
 ## Development
 
 - `orca plugin dev watch . --check --json`: loads the plugin. The first time it asks for approval.
-- `orca plugin test . --json`: panel, view and worker tests.
-- `orca plugin check . --json`: draws the panel with the scenarios in `src/panel.check.ts`.
-- `orca plugin validate . --json`: validates the manifest.
+- `orca plugin test . --json`: tests. `src/panel-model.ts` renders the panel's HTML from its
+  state; `src/panel-main.ts` wires it to the DOM and to Orca.
+- `orca plugin check . --json` and `orca plugin validate . --json`.
 - `npx -p typescript tsc -p . --noEmit`: type check. `src/node.d.ts` declares the Node types the
   worker uses.
 

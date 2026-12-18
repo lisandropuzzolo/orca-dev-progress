@@ -3,7 +3,7 @@ import type { Row } from './protocol'
 import { filterRows, isHidden, pruneHidden, sortRows } from './view'
 
 const row = (client: string, title: string, status: Row['status'], progress: number, detail = ''): Row => ({
-  client, title, status, progress, detail, live: false, workspaceId: null
+  client, title, status, progress, detail, live: false, workspaceId: null, item: null, links: [], updated: null, key: '', priority: 'medium', priorityOverride: null, filePriority: null, originalTitle: null
 })
 const ROWS = [
   row('Acme Store', 'Checkout redesign', 'done', 100),
