@@ -1,0 +1,28 @@
+// Minimal Node types the worker and tests use. The plugin has no npm dependencies, so it does
+// not pull in @types/node: only the functions in use are declared.
+declare namespace NodeJS {
+  interface ErrnoException extends Error {
+    code?: string
+  }
+}
+declare const process: { env: Record<string, string | undefined> }
+declare module 'node:fs' {
+  export interface FSWatcher {
+    close(): void
+  }
+  export function watch(dir: string, listener: (event: string, filename: string | null) => void): FSWatcher
+  export function mkdirSync(path: string): void
+  export function mkdtempSync(prefix: string): string
+  export function rmSync(path: string, options: { recursive: boolean; force: boolean }): void
+  export function writeFileSync(path: string, data: string): void
+}
+declare module 'node:fs/promises' {
+  export function readFile(path: string, encoding: 'utf8'): Promise<string>
+}
+declare module 'node:os' {
+  export function homedir(): string
+  export function tmpdir(): string
+}
+declare module 'node:path' {
+  export function join(...paths: string[]): string
+}
