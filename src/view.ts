@@ -1,4 +1,5 @@
 // Filtering, sorting and hiding of panel rows. Pure functions.
+import { matchesQuery } from './data'
 import type { Priority, Row, Status } from './protocol'
 
 export type Sort = 'client' | 'urgency' | 'priority' | 'progress-desc' | 'progress-asc'
@@ -8,6 +9,7 @@ export const SORTS: readonly Sort[] = ['client', 'urgency', 'priority', 'progres
 
 const URGENCY: Record<Status, number> = {
   'needs-decision': 0,
+  blocked: 0.5,
   working: 1,
   waiting: 2,
   done: 3
@@ -15,13 +17,9 @@ const URGENCY: Record<Status, number> = {
 
 const PRIORITY_RANK: Record<Priority, number> = { highest: 0, high: 1, medium: 2, low: 3, lowest: 4 }
 
-/** Keeps the rows whose client, title or detail contain the text, case-insensitive. */
+/** Keeps the rows whose client, title or detail contain the text: partial, without case or accents. */
 export function filterRows(rows: readonly Row[], query: string): Row[] {
-  const q = query.trim().toLocaleLowerCase()
-  if (!q) return [...rows]
-  return rows.filter((r) =>
-    [r.client, r.title, r.originalTitle ?? '', r.detail].some((v) => v.toLocaleLowerCase().includes(q))
-  )
+  return rows.filter((r) => matchesQuery([r.client, r.title, r.originalTitle, r.detail], query))
 }
 
 /** Sorts without grouping. `client` keeps the file order; the panel does the grouping. */

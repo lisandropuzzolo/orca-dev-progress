@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      /* Same look as the progress panel: theme variables, cards and a status stripe. */
+      html.dark { --late: #f87171; --late-stripe: #ef4444; --block: #fdba74; --covered: #4ade80; }
+      html.light { --late: #b91c1c; --late-stripe: #dc2626; --block: #c2410c; --covered: #15803d; }
+      body {
+        margin: 0;
+        padding: 12px;
+        font: 13px/1.4 var(--orca-font-sans, system-ui), sans-serif;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+      }
+      h1 { font-size: 15px; margin: 0; }
+      /* The person is the group: a clear heading, then their numbers in muted text. */
+      h2 { font-size: 14px; font-weight: 700; margin: 18px 0 2px; color: var(--orca-foreground); }
+      /* The person heading is the fold button: name, then pending and late counts. */
+      .group-toggle {
+        display: flex;
+        width: 100%;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 2px 8px;
+        padding: 2px 4px;
+        margin-left: -4px;
+        font: inherit;
+        text-align: left;
+      }
+      .group-toggle .arrow { display: inline-block; width: 14px; font-size: 13px; color: var(--orca-foreground); }
+      .person-name { font-size: 15px; }
+      .person-counts { font-size: 12px; font-weight: 400; color: var(--orca-muted-foreground); }
+      .late-count { color: var(--late); font-weight: 600; }
+      /* Folded: a dashed box around heading and summary, so it does not read as an empty group. */
+      .group.folded { margin-top: 10px; padding: 2px 8px 2px 4px; border: 1px dashed color-mix(in srgb, var(--orca-muted-foreground) 50%, transparent); border-radius: var(--orca-radius); }
+      .group.folded h2 { margin-top: 4px; }
+      .group.folded .stats { margin-bottom: 4px; }
+      .group .stats { padding-left: 18px; font-size: 11px; }
+      .group:first-of-type h2 { margin-top: 14px; }
+      ul { list-style: none; margin: 0; padding: 0; }
+      .muted { color: var(--orca-muted-foreground); }
+      button, select, input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        background: none;
+        border: 1px solid transparent;
+        border-radius: var(--orca-radius);
+        padding: 2px 6px;
+        cursor: pointer;
+      }
+      button:hover { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+      :focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+      #top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .icon-button { min-width: 24px; }
+      /* Same look as the progress panel's filter. */
+      #cfilter { width: 100%; box-sizing: border-box; margin: 10px 0 0; padding: 5px 8px; font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius); }
+      .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 4px; }
+      select, input {
+        background: var(--orca-background);
+        border: 1px solid var(--orca-input);
+        border-radius: var(--orca-radius);
+        padding: 2px 4px;
+      }
+      .chip { font-size: 12px; border-color: var(--orca-border); border-radius: 999px; padding: 1px 10px; color: var(--orca-muted-foreground); }
+      .chip[aria-pressed='true'] { border-color: var(--orca-ring); background: var(--orca-accent); color: var(--orca-accent-foreground); font-weight: 600; }
+      .tools { display: flex; gap: 2px; }
+      .icon-button[aria-expanded='true'] { background: var(--orca-accent); color: var(--orca-accent-foreground); border-color: var(--orca-border); }
+      .menu {
+        margin: 6px 0;
+        padding: 8px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+        color: var(--orca-card-foreground);
+      }
+      .menu legend { font-weight: 600; padding: 0 4px; }
+      .option { display: block; padding: 2px 0; cursor: pointer; }
+      .row.done { opacity: 0.8; }
+      .stats { margin: 0 0 6px; font-size: 12px; color: var(--orca-muted-foreground); }
+      .callout, .empty {
+        margin: 8px 0;
+        padding: 8px;
+        border: 1px solid var(--orca-border);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+      }
+      .callout p, .empty p { margin: 4px 0 0; overflow-wrap: anywhere; }
+      .rows { display: flex; flex-direction: column; gap: 8px; }
+      .row {
+        --row-accent: color-mix(in srgb, var(--orca-muted-foreground) 50%, transparent);
+        padding: 10px 12px;
+        border: 1px solid var(--orca-border);
+        border-left: 3px solid var(--row-accent);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+        color: var(--orca-card-foreground);
+      }
+      .row.late { --row-accent: var(--late-stripe); }
+      .row:focus-within { border-color: var(--orca-ring); border-left-color: var(--row-accent); }
+      .row-head { display: flex; align-items: baseline; gap: 8px; }
+      .row-title { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+      .delay { font-size: 12px; color: var(--orca-muted-foreground); white-space: nowrap; }
+      .delay.late { color: var(--late); font-weight: 700; }
+      .delay.soon { color: var(--orca-card-foreground); font-weight: 600; }
+      .row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; font-size: 12px; }
+      .asked { color: var(--orca-muted-foreground); }
+      .req-input { width: 3.5em; text-align: right; }
+      .mark { color: var(--orca-muted-foreground); cursor: help; }
+      .blocks { color: var(--block); font-weight: 600; }
+      /* The development a commitment holds up: a link to its row in the progress panel. */
+      .dev-link { padding: 0 2px; margin-left: -2px; font: inherit; font-size: 12px; text-align: left; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
+      .dev-link.blocks { color: var(--block); font-weight: 600; }
+      .gone { opacity: 0.6; }
+      .purpose, .consequence { margin: 4px 0 0; font-size: 12px; overflow-wrap: anywhere; }
+      .purpose .label, .consequence .label { font-weight: 600; }
+      /* A warning, not an alarm: only the icon and the label take the orange; the text stays plain. */
+      .consequence .warn { color: var(--block); }
+      .toggle-block { margin-top: 4px; }
+      .toggle { font-size: 12px; padding: 1px 4px; margin-left: -4px; color: var(--orca-muted-foreground); }
+      .toggle .arrow { font-size: 11px; margin-right: 4px; }
+      .sublist { margin: 2px 0 0 4px; padding-left: 8px; border-left: 2px solid color-mix(in srgb, var(--orca-muted-foreground) 45%, transparent); font-size: 12px; }
+      .sublist li { padding: 1px 0; }
+      .ask-date { font-variant-numeric: tabular-nums; }
+      .note { padding: 3px 0; }
+      .note + .note { border-top: 1px dashed color-mix(in srgb, var(--orca-muted-foreground) 45%, transparent); }
+      .note-date { display: block; font-size: 11px; font-weight: 600; color: color-mix(in srgb, var(--orca-card-foreground) 80%, transparent); font-variant-numeric: tabular-nums; }
+      .note .md { color: var(--orca-card-foreground); overflow-wrap: anywhere; }
+      .note .md p, .note .md ul, .note .md ol, .note .md pre { margin: 2px 0; }
+      .note .md ul { list-style: disc; padding-left: 16px; }
+      .note .md ol { list-style: decimal; padding-left: 16px; }
+      .note .md code { font-family: var(--orca-font-mono, monospace); font-size: 11px; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--orca-muted-foreground) 26%, transparent); }
+      .note .md h4, .note .md h5, .note .md h6 { margin: 4px 0 2px; font-size: 12px; }
+      /* Reply coverage: partial is a quiet outline; total takes the green of "done". */
+      .coverage { display: inline-block; margin-left: 2px; padding: 0 6px; border: 1px solid color-mix(in srgb, var(--orca-card-foreground) 45%, transparent); border-radius: 999px; font-size: 10px; font-weight: 600; line-height: 14px; color: color-mix(in srgb, var(--orca-card-foreground) 80%, transparent); }
+      .coverage.total { border-color: var(--covered); color: var(--covered); }
+      .reply .note-date .link { font-weight: 400; }
+      .response-age { white-space: nowrap; }
+      /* Its own datum, not the end of "asked N times". */
+      .response-age::before { content: '· '; }
+      .ask-channel { color: var(--orca-muted-foreground); }
+      .link { padding: 0 2px; color: var(--orca-primary); text-decoration: underline; text-align: left; overflow-wrap: anywhere; }
+    </style>
+  </head>
+  <body>
+    <header id="top"></header>
+    <input id="cfilter" type="search" autocomplete="off" />
+    <div id="filters"></div>
+    <main id="body"></main>
+    <script type="module" src="./commitments-main.ts"></script>
+  </body>
+</html>

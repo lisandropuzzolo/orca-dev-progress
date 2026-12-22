@@ -11,6 +11,7 @@
         --st-done-text: #4ade80;
         --st-working: #3b82f6;
         --st-working-text: #60a5fa;
+        --idle: #fbbf24; /* amber 400 */
       }
       html.light {
         --agent-question: #ea580c; /* orange 600, as Orca */
@@ -19,6 +20,7 @@
         --st-done-text: #15803d;
         --st-working: #2563eb;
         --st-working-text: #1d4ed8;
+        --idle: #b45309; /* amber 700 */
       }
       body {
         margin: 0;
@@ -28,7 +30,16 @@
         background: var(--orca-background);
       }
       h1 { font-size: 15px; margin: 0; }
-      h2 { font-size: 12px; font-weight: 600; margin: 12px 0 4px; color: var(--orca-muted-foreground); }
+      /* Client heading: more room above and muted text, so it reads as a label, not a card. */
+      h2 {
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        margin: 18px 0 6px;
+        color: var(--orca-muted-foreground);
+      }
+      .group:first-child h2 { margin-top: 8px; }
       ul { list-style: none; margin: 0; padding: 0; }
       .muted { color: var(--orca-muted-foreground); }
       button {
@@ -45,6 +56,13 @@
       #top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       .tools { display: flex; gap: 2px; }
       .icon-button { min-width: 24px; }
+      /* The filter's field button: the same size as ⇅; a counter while fields are chosen. */
+      .field-button { position: relative; display: inline-flex; align-items: center; justify-content: center; }
+      .field-button.on { color: var(--orca-primary); }
+      .field-button .badge { position: absolute; top: -6px; right: -8px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 14px; text-align: center; color: var(--orca-background); background: var(--orca-primary); }
+      .icon-button[aria-expanded='true'] { background: var(--orca-accent); color: var(--orca-accent-foreground); }
+      .all-fields { margin-bottom: 4px; }
+      .all-fields[aria-pressed='true'] { font-weight: 600; }
       .text-button { border-color: var(--orca-border); font-size: 12px; }
       #filter {
         width: 100%;
@@ -70,7 +88,25 @@
       .hidden-list li { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
       .hidden-title { flex: 1; }
       .callout p, .empty p { margin: 4px 0 0; word-break: break-all; }
-      .row { padding: 8px 0; border-bottom: 1px solid var(--orca-border); }
+      /* Each development is a card with a 3px stripe in its status color; the status text stays. */
+      .rows { display: flex; flex-direction: column; gap: 8px; }
+      .row {
+        --row-accent: var(--orca-muted-foreground);
+        padding: 10px 12px;
+        border: 1px solid var(--orca-border);
+        border-left: 3px solid var(--row-accent);
+        border-radius: var(--orca-radius);
+        background: var(--orca-card);
+        color: var(--orca-card-foreground);
+      }
+      .row[data-status='working'] { --row-accent: var(--st-working); }
+      .row[data-status='needs-decision'] { --row-accent: var(--agent-question); }
+      .row[data-status='done'] { --row-accent: var(--st-done); }
+      .row[data-status='blocked'] { --row-accent: var(--orca-destructive); }
+      /* Waiting is the quiet state: a lighter grey than text, so colored stripes stand out. */
+      .row[data-status='waiting'] { --row-accent: color-mix(in srgb, var(--orca-muted-foreground) 50%, transparent); }
+      .row:focus-within { border-color: var(--orca-ring); border-left-color: var(--row-accent); }
+      .row .detail { overflow-wrap: anywhere; }
       .row-head { display: flex; align-items: baseline; gap: 8px; }
       .row-title { flex: 1; text-align: left; font-weight: 600; padding: 0; }
       span.row-title { padding: 0; }
@@ -92,18 +128,42 @@
       .p-done { color: var(--st-done-text); }
       .p-working { color: var(--st-working-text); }
       .p-needs-decision { color: var(--agent-question-text); }
-      .row-meta { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 12px; }
+      .row-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 4px 0; font-size: 12px; }
       .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--orca-muted-foreground); }
       .status { display: inline-flex; align-items: center; color: var(--orca-muted-foreground); }
       .s-done { color: var(--st-done-text); }
       .s-done .dot { background: var(--st-done); }
+      .s-blocked, .c-blocked, .p-blocked { color: var(--orca-destructive); }
+      .s-blocked .dot, .c-blocked .dot { background: var(--orca-destructive); border-radius: 2px; }
+      .b-blocked::-webkit-progress-value { background: var(--orca-destructive); }
       .s-working { color: var(--st-working-text); }
       .s-working .dot { background: var(--st-working); }
+      /* What is being done now: one line in the working blue, a softly pulsing dot, full text in the tooltip. */
+      /* Status and "ahora" share one line: "ahora" takes the room left and ends in "…"; when the
+         line is short, priority and item wrap below, never "ahora". */
+      /* No movement: amber text, no box, so it warns without shouting. */
+      /* A row the commitments panel pointed at: a short highlight. */
+      .row.flash { outline: 2px solid var(--orca-ring); outline-offset: 1px; transition: outline-color 1.5s ease-out; }
+      .row.flash.fading { outline-color: transparent; }
+      .idle { flex: none; font-size: 12px; color: var(--idle); white-space: nowrap; }
+      .c-idle { color: var(--idle); }
+      .c-idle .dot { background: var(--idle); }
+      .status-line { display: flex; align-items: center; flex: 1 1 auto; min-width: 0; max-width: 100%; }
+      .status-line > .status, .status-line > .needs-you, .status-line > .live { flex: none; }
+      .current { display: flex; align-items: baseline; gap: 4px; min-width: 0; margin-left: 4px; color: var(--st-working-text); border-radius: 3px; }
+      .current-sep { flex: none; color: var(--orca-muted-foreground); }
+      .current-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .current-more { flex: none; color: var(--orca-muted-foreground); }
+      .current-more::before { content: '· '; }
+      /* On focus the whole text shows, wrapped. */
+      .current:focus-visible .current-text { white-space: normal; overflow: visible; }
       .needs-you { display: inline-flex; align-items: center; color: var(--agent-question-text); padding: 0; }
       .needs-you .dot { background: var(--agent-question); }
+      button.needs-you { padding: 0 4px; margin-left: -4px; }
       .live { font-size: 11px; color: var(--orca-muted-foreground); }
+      /* Priority always sits at the right end of the status line; Hide follows it. */
+      .row-meta .prio { margin-left: auto; }
       .hide-button {
-        margin-left: auto;
         font-size: 12px;
         border-color: var(--orca-border);
         color: var(--orca-foreground);
@@ -120,7 +180,7 @@
         color: var(--orca-muted-foreground);
       }
       .pr-highest .prio-mark,
-      .pr-high .prio-mark { color: var(--orca-destructive); font-weight: 700; }
+      .pr-high .prio-mark { color: var(--orca-foreground); font-weight: 700; }
       .pr-lowest .prio-mark { opacity: 0.75; }
       .prio-select {
         font: inherit;
@@ -132,6 +192,55 @@
       }
       .pr-highest .prio-select,
       .pr-high .prio-select { font-weight: 600; }
+      .row-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 2px 0 4px; font-size: 12px; }
+      .due { color: var(--orca-muted-foreground); }
+      .due.late { color: var(--orca-destructive); font-weight: 600; }
+      .blocked {
+        font-size: 12px;
+        padding: 0 8px;
+        border: 1px solid var(--orca-border);
+        border-radius: 999px;
+        color: var(--orca-muted-foreground);
+      }
+      .blocked.late { color: var(--orca-destructive); border-color: currentColor; font-weight: 600; }
+      /* Subtasks: a parent's stages are cards inside its card, one step in. */
+      .stage-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 6px; font-size: 12px; }
+      .stages-toggle { padding: 1px 6px; margin-left: -6px; font-weight: 600; }
+      .stages-toggle .arrow { font-size: 11px; margin-right: 4px; }
+      .stage-summary { color: var(--orca-muted-foreground); }
+      .rows.stages { margin-top: 8px; padding-left: 8px; gap: 6px; }
+      .rows.stages:empty { display: none; }
+      .row.parent > .row-head .pct { text-decoration: underline dotted; text-underline-offset: 3px; }
+      .row.virtual { padding: 6px 10px; background: transparent; border-style: dashed; border-left-style: solid; }
+      .prio-derived { font-size: 12px; color: var(--orca-muted-foreground); }
+      .from { font-size: 11px; }
+      /* Markdown description: folded under the detail, quieter than the card header. */
+      .description { margin-top: 2px; }
+      .desc-toggle { font-size: 12px; color: var(--orca-muted-foreground); }
+      .md {
+        margin: 4px 0 0 4px;
+        padding: 2px 0 2px 10px;
+        border-left: 2px solid color-mix(in srgb, var(--orca-muted-foreground) 40%, transparent);
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--orca-muted-foreground);
+        overflow-wrap: anywhere;
+      }
+      .md p, .md ul, .md ol, .md pre { margin: 4px 0; }
+      .md ul { list-style: disc; padding-left: 18px; }
+      .md ol { list-style: decimal; padding-left: 18px; }
+      .md h4, .md h5, .md h6 { margin: 8px 0 2px; font-size: 12px; font-weight: 600; color: var(--orca-card-foreground); }
+      .md strong { color: var(--orca-card-foreground); }
+      .md code {
+        font-family: var(--orca-font-mono, monospace);
+        font-size: 11px;
+        padding: 0 3px;
+        border-radius: 3px;
+        background: color-mix(in srgb, var(--orca-muted-foreground) 18%, transparent);
+      }
+      .md pre { padding: 6px 8px; border-radius: var(--orca-radius); background: color-mix(in srgb, var(--orca-muted-foreground) 14%, transparent); overflow-x: auto; }
+      .md pre code { padding: 0; background: none; }
+      .md .link { padding: 0; font-size: inherit; display: inline; width: auto; }
       .detail-line { display: flex; align-items: baseline; gap: 6px; }
       .detail-line .detail-toggle { flex: 1; width: auto; }
       .age { font-size: 11px; color: var(--orca-muted-foreground); white-space: nowrap; }
@@ -163,7 +272,7 @@
         appearance: none;
         background: var(--orca-muted);
       }
-      .bar::-webkit-progress-bar { background: var(--orca-muted); border-radius: 3px; }
+      .bar::-webkit-progress-bar { background: var(--orca-muted); border-radius: 3px; box-shadow: inset 0 0 0 1px var(--orca-border); }
       .bar::-webkit-progress-value { background: var(--orca-muted-foreground); border-radius: 3px; }
       .b-done::-webkit-progress-value { background: var(--st-done); }
       .b-working::-webkit-progress-value { background: var(--st-working); }

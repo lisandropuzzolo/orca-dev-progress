@@ -1,13 +1,14 @@
 // Pure logic: parses the data file and applies Orca's live agent status.
 import type { Link, Priority, Row, Status } from './protocol'
 
-export const STATUSES: readonly Status[] = ['working', 'needs-decision', 'waiting', 'done']
+export const STATUSES: readonly Status[] = ['working', 'needs-decision', 'blocked', 'waiting', 'done']
 
 /** Spanish status names, still accepted as aliases. */
 const STATUS_ALIASES: Record<string, Status> = {
   trabajando: 'working',
   'necesita-decision': 'needs-decision',
   espera: 'waiting',
+  bloqueado: 'blocked',
   listo: 'done'
 }
 
@@ -17,12 +18,19 @@ export type Development = {
   status: Status
   progress: number
   detail: string
+  current: string | null
   workspace: string
   item: number | null
   links: Link[]
   updated: string | null
+  due: string | null
+  description: string | null
   /** Priority written in the file, or null. */
   priority: Priority | null
+  /** Parent row key (`padre` / `parent`), normalized, or null. */
+  parent: string | null
+  /** Weight in the parent's progress (`peso` / `weight`), > 0, default 1. */
+  weight: number
 }
 
 export type Workspace = {
@@ -46,7 +54,7 @@ function parseStatus(value: unknown): Status {
   return (typeof value === 'string' && STATUS_ALIASES[value]) || 'waiting'
 }
 
-/** A related item number: a positive integer of up to 10 digits, else null. */
+/** A bot item number: a positive integer of up to 10 digits, else null. */
 export function parseItem(value: unknown): number | null {
   const s = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : ''
   return ITEM_PATTERN.test(s) ? Number(s) : null
@@ -112,7 +120,16 @@ export function parsePriority(value: unknown): Priority | null {
   return PRIORITY_ALIASES[value.normalize('NFKD').replace(/\p{Mn}/gu, '').trim().toLowerCase()] ?? null
 }
 
-/** Lowercase, no accents, single spaces. Other tools must match it: see key-vectors.json. */
+/** Lowercase, no accents, single spaces. Must match progress.py's norm(): see key-vectors.json. */
+/**
+ * Text filters: true when some value contains the query as a substring, without case or accents
+ * (NFKD without marks: "north" finds "Northwind", "envio" finds "Envío"). Empty query: true.
+ */
+export function matchesQuery(values: readonly (string | null | undefined)[], query: string): boolean {
+  const q = normalizeKeyPart(query)
+  return !q || values.some((v) => !!v && normalizeKeyPart(v).includes(q))
+}
+
 export function normalizeKeyPart(value: string): string {
   return value
     .normalize('NFKD')
@@ -123,7 +140,7 @@ export function normalizeKeyPart(value: string): string {
     .join(' ')
 }
 
-/** The row key of the owner overrides file: "cliente|titulo" normalized. */
+/** The row key shared with progress.py: "cliente|titulo" normalized. */
 export const rowKey = (client: string, title: string): string =>
   `${normalizeKeyPart(client)}|${normalizeKeyPart(title)}`
 
@@ -163,6 +180,34 @@ export function parseTitleOverrides(json: unknown): Map<string, string> {
   return out
 }
 
+/** A parent key "cliente|titulo", normalized like row keys; anything else is null. */
+export function parseParent(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.includes('|')) return null
+  const [client, ...rest] = value.split('|')
+  const title = normalizeKeyPart(rest.join('|'))
+  return title ? `${normalizeKeyPart(client)}|${title}` : null
+}
+
+/** A positive weight; anything else is 1. */
+export function parseWeight(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 1
+}
+
+export const MAX_DESCRIPTION = 2000
+
+/** A Markdown description: trimmed, at most 2000 characters (the writer rejects longer ones). */
+export function parseDescription(value: unknown): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null
+  return value.trim().slice(0, MAX_DESCRIPTION)
+}
+
+/** A calendar day YYYY-MM-DD (a longer ISO date keeps its first 10 characters), or null. */
+export function parseDay(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const day = value.trim().slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(Date.parse(day)) ? day : null
+}
+
 /** An ISO date the runtime can parse, or null. */
 export function parseDate(value: unknown): string | null {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : null
@@ -194,11 +239,16 @@ export function parseDevelopments(json: unknown): Development[] {
       status: parseStatus(d.status ?? d.estado),
       progress: Math.round(Math.min(100, Math.max(0, n))),
       detail: text(d.detail, d.detalle),
+      current: parseCurrent(d.now ?? d.ahora),
       workspace: text(d.workspace).trim(),
       item: parseItem(d.item),
       links: parseLinks(d.links ?? d.enlaces),
       updated: parseDate(d.updated ?? d.actualizado),
-      priority: parsePriority(d.priority ?? d.prioridad)
+      due: parseDay(d.due ?? d.hasta),
+      description: parseDescription(d.description ?? d.descripcion),
+      priority: parsePriority(d.priority ?? d.prioridad),
+      parent: parseParent(d.parent ?? d.padre),
+      weight: parseWeight(d.weight ?? d.peso)
     })
   }
   return out
@@ -215,6 +265,13 @@ export function findWorkspace(ref: string, workspaces: readonly Workspace[]): Wo
     null
   )
 }
+
+/** `ahora`: one line, at most 60 characters (progress.py rejects longer ones; cut here to be safe). */
+export function parseCurrent(value: unknown): string | null {
+  const t = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
+  return t ? t.slice(0, MAX_CURRENT) : null
+}
+export const MAX_CURRENT = 60
 
 /** Maps agent states to a panel status, or null when none takes over. */
 export function liveStatus(states: readonly AgentState[]): Status | null {
@@ -253,15 +310,21 @@ export function buildRows(
       live: live !== null,
       progress: d.progress,
       detail: d.detail,
+      current: d.current,
       workspaceId: ws?.id ?? null,
       item: d.item,
       links: d.links,
       updated: d.updated,
+      due: d.due,
+      description: d.description,
       key,
       priority: override ?? d.priority ?? 'medium',
       priorityOverride: override,
       filePriority: d.priority,
-      originalTitle: renamed ? d.title : null
+      originalTitle: renamed ? d.title : null,
+      parent: d.parent,
+      weight: d.weight,
+      blockedBy: null
     }
   })
 }

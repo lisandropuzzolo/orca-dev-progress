@@ -2,12 +2,12 @@
   "manifestVersion": 2,
   "id": "dev-progress",
   "name": "Development progress",
-  "version": "0.2.0",
-  "description": "Sidebar panel with the progress of each development, grouped by client, with the live status of its agents.",
+  "version": "0.3.0",
+  "description": "Sidebar panels with the progress of each development (grouped by client, with subtasks and the live status of its agents) and the commitments other people made.",
   "license": "MIT",
   "repository": "https://github.com/lisandropuzzolo/orca-dev-progress",
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.316"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -19,6 +19,12 @@
         "title": "Development progress",
         "icon": "bar-chart-3",
         "entry": "src/panel.html"
+      },
+      {
+        "id": "commitments",
+        "title": "Commitments",
+        "icon": "flag",
+        "entry": "src/commitments.html"
       }
     ],
     "events": [
@@ -30,6 +36,17 @@
       },
       {
         "on": "workspace.removed"
+      }
+    ],
+    "settings": [
+      {
+        "key": "idleHours",
+        "title": "No movement after (hours)",
+        "description": "A working task whose row has not changed for this many hours shows \"no movement\" in amber.",
+        "type": "number",
+        "default": 2,
+        "minimum": 0.25,
+        "maximum": 168
       }
     ],
     "statusBarItems": [
@@ -51,6 +68,9 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "settings:own"
     },
     {
       "kind": "storage:own"

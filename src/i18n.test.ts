@@ -7,6 +7,6 @@ test('picks Spanish for es and es-*, English otherwise', () => {
 })
 
 test('both languages carry the required status labels', () => {
-  assert.deepEqual(TEXTS.en.status, { working: 'Working', 'needs-decision': 'Needs you', waiting: 'Waiting', done: 'Done' })
-  assert.deepEqual(TEXTS.es.status, { working: 'Trabajando', 'needs-decision': 'Te necesita', waiting: 'En espera', done: 'Listo' })
+  assert.deepEqual(TEXTS.en.status, { working: 'Working', 'needs-decision': 'Needs you', blocked: 'Blocked', waiting: 'Waiting', done: 'Done' })
+  assert.deepEqual(TEXTS.es.status, { working: 'Trabajando', 'needs-decision': 'Te necesita', blocked: 'Bloqueado', waiting: 'En espera', done: 'Listo' })
 })

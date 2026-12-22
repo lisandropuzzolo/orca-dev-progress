@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "compromisos": [
+    {
+      "id": "c-20261216-1",
+      "persona": "Ana Pérez",
+      "tarea": "Send the staging credentials",
+      "desarrollo": "acme store|checkout redesign",
+      "pedidoEl": "2026-12-16T10:00:00-03:00",
+      "plazoDias": 2,
+      "venceEl": "2026-12-18T16:00:00-03:00",
+      "estado": "abierto",
+      "hechoEl": null,
+      "pedidos": [
+        {
+          "fecha": "2026-12-16T10:00:00-03:00",
+          "medio": "slack",
+          "enlace": "https://chat.example.com/archives/C01/p1"
+        },
+        {
+          "fecha": "2026-12-19T09:30:00-03:00",
+          "medio": "email"
+        }
+      ],
+      "frena": true,
+      "paraQue": "Test the checkout on staging before the demo",
+      "consecuencia": "Without access the payment cannot be tested and the delivery slips",
+      "respuestas": [
+        {
+          "fecha": "2026-12-19T11:05:00-03:00",
+          "medio": "slack",
+          "texto": "Sent the user and password. Database access is **still missing**.",
+          "cobertura": "parcial",
+          "enlace": "https://chat.example.com/archives/C01/p2"
+        }
+      ],
+      "enlaces": [
+        {
+          "titulo": "ABC-123 Ticket",
+          "url": "https://tracker.example.com/browse/ABC-123"
+        }
+      ]
+    },
+    {
+      "id": "c-20261217-1",
+      "persona": "John Miller",
+      "tarea": "Confirm the checkout legal texts",
+      "desarrollo": null,
+      "pedidoEl": "2026-12-17T15:20:00-03:00",
+      "plazoDias": null,
+      "venceEl": null,
+      "estado": "abierto",
+      "hechoEl": null,
+      "pedidos": [
+        {
+          "fecha": "2026-12-17T15:20:00-03:00",
+          "medio": "reunion"
+        }
+      ],
+      "frena": false,
+      "paraQue": "Publish the terms page",
+      "consecuencia": null,
+      "enlaces": []
+    },
+    {
+      "id": "c-20261210-2",
+      "persona": "Ana Pérez",
+      "tarea": "Approve the home page design",
+      "desarrollo": "acme store|new home page",
+      "pedidoEl": "2026-12-10T11:00:00-03:00",
+      "plazoDias": 3,
+      "venceEl": "2026-12-13",
+      "estado": "hecho",
+      "hechoEl": "2026-12-15T17:45:00-03:00",
+      "pedidos": [
+        "2026-12-10T11:00:00-03:00",
+        "2026-12-14T10:00:00-03:00"
+      ],
+      "frena": true
+    }
+  ],
+  "totales": {
+    "ana perez": {
+      "persona": "Ana Pérez",
+      "tareas": 12,
+      "conPlazo": 10,
+      "enPlazo": 7,
+      "atrasoDias": 9,
+      "pedidos": 19,
+      "hasta": "2026-09-20"
+    }
+  }
+}

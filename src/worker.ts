@@ -3,7 +3,7 @@
 import { watch, type FSWatcher } from 'node:fs'
 import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import {
   buildRows,
@@ -17,13 +17,15 @@ import {
   type Development,
   type Workspace
 } from './data'
+import { blockersByDevelopment, parseCommitments, parseCorrections, type CommitmentsBoard } from './commitments'
 import { textsFor } from './i18n'
+import { buildForest, leafRows } from './tree'
 import type { Board, Priority } from './protocol'
 
 /** Canonical data file name, and the older Spanish one read as a fallback. */
 const FILE_NAMES = ['progress.json', 'progreso.json'] as const
 
-/** The owner overrides file: priorities and titles the owner sets in the panel. */
+/** The owner's priorities, set from the panel. progress.py reads it and never writes it but to prune. */
 export const OVERRIDES_FILE = 'progreso.prioridad.json'
 
 type Overrides = { raw: Record<string, unknown>; map: Map<string, Priority>; titles: Map<string, string> }
@@ -53,16 +55,47 @@ function checkKey(key: unknown): asserts key is string {
   }
 }
 
-/** Writes the overrides file atomically: a temporary file in the same folder, then rename. */
-async function writeOverrides(raw: Record<string, unknown>): Promise<void> {
-  const file = join(dataDir(), OVERRIDES_FILE)
-  const tmp = join(dataDir(), `.${OVERRIDES_FILE}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`)
+/** Writes a JSON file atomically: a temporary file in the same folder, then rename. */
+async function writeJsonAtomic(file: string, raw: Record<string, unknown>): Promise<void> {
+  const tmp = join(dirname(file), `.${basename(file)}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`)
   await writeFile(tmp, `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
   try {
     await rename(tmp, file)
   } catch (e) {
     await unlink(tmp).catch(() => undefined)
     throw e
+  }
+}
+
+const writeOverrides = (raw: Record<string, unknown>): Promise<void> => writeJsonAtomic(join(dataDir(), OVERRIDES_FILE), raw)
+
+// ---- commitments (~/.orca/compromisos.json, kept by another agent; read only here) ----------
+
+/** The commitments file; COMPROMISOS_FILE overrides it, as for compromisos.py. */
+export const commitmentsPath = (): string => process.env.COMPROMISOS_FILE || join(dataDir(), 'compromisos.json')
+/** The owner's corrected request counts, next to it: compromisos.correcciones.json. */
+export const correctionsPath = (): string => commitmentsPath().replace(/\.json$/, '') + '.correcciones.json'
+
+async function readJsonObject(file: string): Promise<Record<string, unknown> | null> {
+  try {
+    const raw = JSON.parse(await readFile(file, 'utf8')) as unknown
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+async function readCommitments(): Promise<Pick<CommitmentsBoard, 'file' | 'error' | 'items' | 'totals' | 'corrections'>> {
+  const file = commitmentsPath()
+  const corrections = parseCorrections(await readJsonObject(correctionsPath()))
+  try {
+    const { size } = await stat(file)
+    if (size > MAX_FILE_BYTES) return { file, error: { kind: 'too-large', size, max: MAX_FILE_BYTES }, items: [], totals: {}, corrections }
+    return { file, error: null, ...parseCommitments(JSON.parse(await readFile(file, 'utf8'))), corrections }
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException
+    if (err.code === 'ENOENT') return { file, error: { kind: 'missing' }, items: [], totals: {}, corrections }
+    return { file, error: { kind: 'unreadable', message: err.message }, items: [], totals: {}, corrections }
   }
 }
 
@@ -123,8 +156,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const shown = developments.slice(0, MAX_ROWS)
     const { map: overrides, titles } = await readOverrides()
+    const blockers = blockersByDevelopment((await readCommitments()).items, Date.now())
     return {
-      rows: buildRows(shown, workspaces, byWorkspace, overrides, titles),
+      rows: buildRows(shown, workspaces, byWorkspace, overrides, titles).map((r) => ({ ...r, blockedBy: blockers.get(r.key) ?? null })),
       file,
       error,
       omitted: developments.length - shown.length
@@ -141,7 +175,8 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /** "N need you" with a bell while some row needs the user; hidden otherwise. */
   async function updateStatusBar(board: Board): Promise<void> {
-    const needs = board.rows.filter((r) => r.status === 'needs-decision')
+    // Only tasks count: a parent's "needs you" comes from its stages, already counted.
+    const needs = leafRows(buildForest(board.rows)).filter((r) => r.status === 'needs-decision')
     const t = textsFor(await uiLocale())
     const titles = needs.slice(0, TOOLTIP_TITLES).map((r) => `• ${r.title}`)
     if (needs.length > TOOLTIP_TITLES) titles.push(t.andMore(needs.length - TOOLTIP_TITLES))
@@ -174,10 +209,54 @@ export default function activate(orca: OrcaWorkerApi): void {
         orca.panels.post('progress.changed', b)
         return updateStatusBar(b)
       })
+      void buildCommitments().then((c) => orca.panels.post('commitments.changed', c))
     }, 300)
   }
 
   orca.panels.handle('progress.list', () => buildBoard())
+
+  async function buildCommitments(): Promise<CommitmentsBoard> {
+    const base = await readCommitments()
+    const { developments } = await readDataFile()
+    const { titles } = await readOverrides()
+    const developmentTitles: Record<string, string> = {}
+    for (const d of developments) {
+      const key = rowKey(d.client, d.title)
+      developmentTitles[key] = titles.get(key) ?? d.title
+    }
+    return { ...base, developmentTitles }
+  }
+
+  orca.panels.handle('commitments.list', () => buildCommitments())
+
+  // The owner's correction of how many times something was asked; the agent's file never changes.
+  orca.panels.handle('commitments.setRequests', async ({ id, count }) => {
+    if (typeof id !== 'string' || !id || id.length > 60) throw Object.assign(new Error('invalid id'), { code: 'invalid_params' })
+    if (count !== null && (!Number.isInteger(count) || count < 1 || count > 999)) {
+      throw Object.assign(new Error('invalid count'), { code: 'invalid_params' })
+    }
+    const raw = (await readJsonObject(correctionsPath())) ?? {}
+    const map = section(raw, 'pedidos')
+    if (count === null) delete map[id]
+    else map[id] = count
+    await writeJsonAtomic(correctionsPath(), { ...raw, pedidos: map })
+    publish()
+    return { ok: true }
+  })
+
+  // Panels cannot open other panels. A link from one panel to the other stores what to show; the
+  // other panel applies it when it is open (it listens to storage) or the next time it opens.
+  orca.panels.handle('commitments.focus', async ({ person }) => {
+    if (typeof person !== 'string' || person.length > 120) throw Object.assign(new Error('invalid person'), { code: 'invalid_params' })
+    await orca.storage.set('commitments.focus', { person, at: Date.now() })
+    return { opened: false }
+  })
+
+  orca.panels.handle('progress.focus', async ({ key }) => {
+    checkKey(key)
+    await orca.storage.set('progress.focus', { key, at: Date.now() })
+    return { opened: false }
+  })
 
   orca.panels.handle('progress.open', async ({ workspaceId }) => {
     await orca.host.call('workspace.open', { workspaceId })
@@ -227,7 +306,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   // Watch the folder, not the file: the writer may replace the file instead of editing it.
   try {
     watcher = watch(dataDir(), (_event, name) => {
-      if (!name || name === OVERRIDES_FILE || (FILE_NAMES as readonly string[]).includes(name)) publish()
+      const watched = [OVERRIDES_FILE, basename(commitmentsPath()), basename(correctionsPath()), ...FILE_NAMES]
+      if (!name || watched.includes(name)) publish()
     })
   } catch (e) {
     orca.log(`Cannot watch ${dataDir()}: ${(e as Error).message}`)

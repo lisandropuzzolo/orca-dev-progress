@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { parseDevelopments, parseLinks, parseOverrides, parsePriority, rowKey, safeUrl } from './data'
 
@@ -55,12 +57,23 @@ test('reads updated or actualizado as an ISO date', () => {
   assert.equal(c.updated, null)
 })
 
-// The row key other tools must reproduce: see src/key-vectors.json.
+// Shared with progress.py: both must compute the same keys from the same vectors.
 const VECTORS_FILE = new URL('./key-vectors.json', import.meta.url)
+const HOME_VECTORS = join(homedir(), '.orca', 'bin', 'key-vectors.json')
 
-test('row keys match src/key-vectors.json', () => {
+test('row keys match the vectors shared with progress.py', () => {
   const { vectors } = JSON.parse(readFileSync(VECTORS_FILE, 'utf8')) as { vectors: { cliente: string; titulo: string; key: string }[] }
   for (const v of vectors) assert.equal(rowKey(v.cliente, v.titulo), v.key, JSON.stringify(v))
+})
+
+test('the vectors file is the same as the copy next to progress.py', () => {
+  let home: string
+  try {
+    home = readFileSync(HOME_VECTORS, 'utf8')
+  } catch {
+    return // progress.py is not installed on this machine
+  }
+  assert.equal(home, readFileSync(VECTORS_FILE, 'utf8'))
 })
 
 test('priorities: english or spanish, anything else is null', () => {
@@ -84,4 +97,38 @@ test('owner titles: cleaned, cut to 100, empty ones skipped; equal to the file t
   const devs = parseDevelopments({ desarrollos: [{ cliente: 'A', titulo: 'Uno' }, { cliente: 'A', titulo: 'Dos' }] })
   const rows = buildRows(devs, [], new Map(), new Map(), new Map([['a|uno', 'Nuevo'], ['a|dos', 'Dos']]))
   assert.deepEqual(rows.map((r) => [r.key, r.title, r.originalTitle]), [['a|uno', 'Nuevo', 'Uno'], ['a|dos', 'Dos', null]])
+})
+
+test('bloqueado is blocked; hasta / due is a calendar day', () => {
+  const [a, b, c] = parseDevelopments({ desarrollos: [
+    { titulo: 'A', estado: 'bloqueado', hasta: '2026-12-24' },
+    { title: 'B', status: 'blocked', due: '2026-12-24T18:00:00-03:00' },
+    { title: 'C', hasta: '24/12/2026' }
+  ] })
+  assert.deepEqual([a.status, a.due], ['blocked', '2026-12-24'])
+  assert.deepEqual([b.status, b.due], ['blocked', '2026-12-24'])
+  assert.deepEqual([c.status, c.due], ['waiting', null])
+})
+
+test('descripcion / description: trimmed, at most 2000 characters, empty is null', async () => {
+  const { MAX_DESCRIPTION } = await import('./data')
+  const [a, b, c] = parseDevelopments({ desarrollos: [
+    { titulo: 'A', descripcion: '  # Hola\n- uno  ' },
+    { title: 'B', description: 'x'.repeat(2500) },
+    { title: 'C', descripcion: '   ' }
+  ] })
+  assert.equal(a.description, '# Hola\n- uno')
+  assert.equal(b.description?.length, MAX_DESCRIPTION)
+  assert.equal(c.description, null)
+})
+
+test('"ahora" is read as one short line, apart from the detail', () => {
+  const [a, b, c] = parseDevelopments({ desarrollos: [
+    { cliente: 'A', titulo: 'Uno', estado: 'trabajando', detalle: 'Lanzado: child', ahora: '  corriendo   tests por el QA ' },
+    { cliente: 'A', titulo: 'Dos', estado: 'espera' },
+    { cliente: 'A', titulo: 'Tres', estado: 'trabajando', ahora: 'x'.repeat(80) }
+  ] })
+  assert.deepEqual([a.current, a.detail], ['corriendo tests por el QA', 'Lanzado: child'])
+  assert.equal(b.current, null)
+  assert.equal(c.current?.length, 60)
 })

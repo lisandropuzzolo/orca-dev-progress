@@ -250,3 +250,73 @@ test('the owner title is saved next to the priorities, never in the data file', 
   await assert.rejects(worker.request('progress.setTitle', { key: 'nokey', title: 'x' }))
   await worker.deactivate()
 })
+
+test('commitments: read from COMPROMISOS_FILE, corrections saved apart, blockers on development rows', async () => {
+  withFile('progress.json', { developments: [{ client: 'Acme', title: 'Checkout', status: 'working' }, { client: 'Acme', title: 'Home', status: 'waiting' }] })
+  const cfile = join(home, 'otro', 'compromisos.json')
+  mkdirSync(join(home, 'otro'))
+  const content = JSON.stringify({ version: 1, compromisos: [
+    { id: 'c-1', persona: 'Ana', tarea: 'Credenciales', desarrollo: 'acme|checkout', pedidoEl: '2026-12-01T10:00:00-03:00', plazoDias: 1, venceEl: '2026-12-02', estado: 'abierto', hechoEl: null, pedidos: ['x'], frena: true }
+  ], totales: {} })
+  writeFileSync(cfile, content)
+  process.env.COMPROMISOS_FILE = cfile
+  try {
+    const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false }, 'statusBar.update': { ok: true } } })
+    const worker = await mountWorker(main, { host })
+    const board = await worker.request('commitments.list')
+    assert.equal(board.file, cfile)
+    assert.deepEqual(board.items.map((i) => [i.id, i.person, i.blocks]), [['c-1', 'Ana', true]])
+    assert.equal(board.developmentTitles['acme|checkout'], 'Checkout')
+    const rows = (await worker.request('progress.list')).rows
+    assert.equal(rows[0].blockedBy?.person, 'Ana')
+    assert.equal((rows[0].blockedBy?.delay ?? 0) > 0, true)
+    assert.equal(rows[1].blockedBy, null)
+
+    await worker.request('commitments.setRequests', { id: 'c-1', count: 3 })
+    const corrections = join(home, 'otro', 'compromisos.correcciones.json')
+    assert.deepEqual(JSON.parse(readFileSync(corrections, 'utf8')), { pedidos: { 'c-1': 3 } })
+    assert.deepEqual((await worker.request('commitments.list')).corrections, { 'c-1': 3 })
+    await worker.request('commitments.setRequests', { id: 'c-1', count: null })
+    assert.deepEqual(JSON.parse(readFileSync(corrections, 'utf8')), { pedidos: {} })
+    await assert.rejects(worker.request('commitments.setRequests', { id: 'c-1', count: 0 }))
+    assert.equal(readFileSync(cfile, 'utf8'), content)
+    await worker.deactivate()
+  } finally {
+    delete process.env.COMPROMISOS_FILE
+  }
+})
+
+test('commitments: a missing file is reported, and focus stores the person and opens the panel', async () => {
+  home = mkdtempSync(join(tmpdir(), 'dev-progress-'))
+  process.env.HOME = home
+  const host = mockHost({ results: { 'workspace.list': WORKSPACES, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  const board = await worker.request('commitments.list')
+  assert.deepEqual(board.error, { kind: 'missing' })
+  // Panels cannot open each other: the request only stores what to show.
+  assert.deepEqual(await worker.request('commitments.focus', { person: 'Ana' }), { opened: false })
+  const stored = host.data().storage['commitments.focus'] as { person: string }
+  assert.equal(stored.person, 'Ana')
+  // The other way: a commitment's development, for the progress panel.
+  assert.deepEqual(await worker.request('progress.focus', { key: 'acme|checkout' }), { opened: false })
+  assert.equal((host.data().storage['progress.focus'] as { key: string }).key, 'acme|checkout')
+  assert.equal(host.callsOf('terminal.create').length, 0)
+  await assert.rejects(worker.request('progress.focus', { key: 'no-bar; rm -rf /' }))
+  await worker.deactivate()
+})
+
+test('subtasks: padre and peso are read, and the status bar counts tasks, not parents', async () => {
+  withFile('progreso.json', { desarrollos: [
+    { cliente: 'Acme', titulo: 'Rollout', estado: 'espera' },
+    { cliente: 'Acme', titulo: 'Etapa 1', estado: 'necesita-decision', padre: 'ACME|rollout', peso: 3 },
+    { cliente: 'Acme', titulo: 'Etapa 2', estado: 'trabajando', padre: 'Acme|Rollout', peso: -1 }
+  ] })
+  const host = mockHost({ results: { 'workspace.list': { workspaces: [], truncated: false }, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  const rows = (await worker.request('progress.list')).rows
+  assert.deepEqual(rows.map((r) => [r.key, r.parent, r.weight]), [['acme|rollout', null, 1], ['acme|etapa 1', 'acme|rollout', 3], ['acme|etapa 2', 'acme|rollout', 1]])
+  await settle()
+  const calls = host.callsOf('statusBar.update') as Record<string, unknown>[]
+  assert.match(String(calls[calls.length - 1].text), /^1 (needs you|te necesita)$/)
+  await worker.deactivate()
+})

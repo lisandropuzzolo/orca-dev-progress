@@ -1,5 +1,6 @@
 // Panel <-> worker contract. Both src/panel.tsx and src/worker.ts read it.
-export type Status = 'working' | 'needs-decision' | 'waiting' | 'done'
+/** `blocked`: someone or something else holds it up (the reason goes in the detail). */
+export type Status = 'working' | 'needs-decision' | 'blocked' | 'waiting' | 'done'
 /** Jira's five levels, highest first. */
 export type Priority = 'highest' | 'high' | 'medium' | 'low' | 'lowest'
 
@@ -13,15 +14,24 @@ export type Row = {
   /** 0 to 100. */
   progress: number
   detail: string
+  /**
+   * What is being done right now (`ahora` / `now`), ≤60 characters, or null. Ephemeral, apart from
+   * `detail` (the stable summary); the panel shows it only while the status is working.
+   */
+  current: string | null
   /** `workspace.list` id of the development's workspace, or null when none matched. */
   workspaceId: string | null
-  /** A related item number (for example a ticket that holds the pending decision), or null. */
+  /** Bot item number that holds the pending decision, or null. */
   item: number | null
   /** Related links (tickets, documents), already validated: http(s) only, at most 20. */
   links: Link[]
   /** When the row last changed in the file (ISO 8601), or null. */
   updated: string | null
-  /** "cliente|titulo" normalized: the key of the owner overrides file. */
+  /** Planned date (`hasta` / `due`), YYYY-MM-DD, or null. Red on the card when past and not done. */
+  due: string | null
+  /** Optional longer description in Markdown (`descripcion` / `description`), ≤2000 characters, or null. */
+  description: string | null
+  /** "cliente|titulo" normalized, the same key progress.py uses. */
   key: string
   /** Effective priority: the owner's override, else the file's, else medium. */
   priority: Priority
@@ -31,9 +41,19 @@ export type Row = {
   filePriority: Priority | null
   /** The data file's title when the owner renamed the row in the panel (`title` is the owner's). */
   originalTitle: string | null
+  /** Row key of the parent development ("cliente|titulo" normalized), or null for a top-level row. */
+  parent: string | null
+  /** Weight in the parent's progress, > 0 (default 1). */
+  weight: number
+  /** Open commitments that hold this development up (the most delayed person), or null. */
+  /** `delay`: ms late (> 0 late), or null without a deadline; `late`: the same for texts, or null when on time. */
+  blockedBy: { person: string; delay: number | null; late: Late | null; count: number } | null
 }
 
 export type Link = { title: string; url: string }
+
+/** How late, for texts: minutes under an hour, hours under a day, then calendar days. */
+export type Late = { unit: 'min' | 'h' | 'd'; n: number }
 
 export type Board = {
   rows: Row[]
@@ -57,8 +77,16 @@ declare module 'orca' {
     'progress.setPriority': { input: { key: string; priority: Priority | null }; output: { ok: boolean } }
     /** Sets the owner's title for a row key; null, empty or the file's title removes it. */
     'progress.setTitle': { input: { key: string; title: string | null }; output: { ok: boolean } }
+    /** Commitments other people made (~/.orca/compromisos.json), read only. */
+    'commitments.list': { output: import('./commitments').CommitmentsBoard }
+    /** The owner's corrected request count for a commitment; null removes the correction. */
+    'commitments.setRequests': { input: { id: string; count: number | null }; output: { ok: boolean } }
+    /** Opens the commitments panel on one person. */
+    'commitments.focus': { input: { person: string }; output: { opened: boolean } }
+    'progress.focus': { input: { key: string }; output: { opened: boolean } }
   }
   interface PluginPanelEvents {
+    'commitments.changed': import('./commitments').CommitmentsBoard
     'progress.changed': Board
   }
 }
